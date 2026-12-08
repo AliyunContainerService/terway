@@ -72,6 +72,7 @@ func NewSwitchPool(size int, ttl string) (*SwitchPool, error) {
 // GetOne get one vSwitch by zone and limit in ids
 func (s *SwitchPool) GetOne(ctx context.Context, client client.VPC, zone string, ids []string, opts ...SelectOption) (*Switch, error) {
 	var fallBackSwitches []*Switch
+	var errs []error
 
 	selectOptions := &SelectOptions{}
 	selectOptions.ApplyOptions(opts)
@@ -88,6 +89,7 @@ func (s *SwitchPool) GetOne(ctx context.Context, client client.VPC, zone string,
 			vsw, err := s.GetByID(ctx, client, id)
 			if err != nil {
 				log.FromContext(ctx).Error(err, "get vSwitch", "id", id)
+				errs = append(errs, err)
 				continue
 			}
 
@@ -102,8 +104,6 @@ func (s *SwitchPool) GetOne(ctx context.Context, client client.VPC, zone string,
 		}
 		ids = newOrder
 	}
-
-	var errs []error
 
 	// lookup all vsw in cache and get one matched
 	for _, id := range ids {

@@ -278,6 +278,11 @@ func (c *ClientMgr) EFLOController() *eflocontroller20221215.Client {
 type ClientScheme string
 type NetworkType string
 
+const (
+	schemeHTTP  = "HTTP"
+	schemeHTTPS = "HTTPS"
+)
+
 // schemeFromEnv returns the scheme from the given environment variable when
 // it is set to a valid value, otherwise it keeps the fallback (the shared
 // ALICLOUD_CLIENT_SCHEME carried in ClientConfig).
@@ -290,10 +295,10 @@ func schemeFromEnv(key, fallback string) string {
 
 func normalizeScheme(scheme string) string {
 	switch strings.ToUpper(strings.TrimSpace(scheme)) {
-	case "HTTP":
-		return "HTTP"
-	case "HTTPS":
-		return "HTTPS"
+	case schemeHTTP:
+		return schemeHTTP
+	case schemeHTTPS:
+		return schemeHTTPS
 	default:
 		return ""
 	}

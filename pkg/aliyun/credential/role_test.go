@@ -73,6 +73,7 @@ func TestRoleProviderReplaysChain(t *testing.T) {
 				}
 				assert.Equal(t, expectedKey, r.Header.Get("x-acs-accesskey-id"))
 				assert.Equal(t, expectedToken, r.Header.Get("x-acs-security-token"))
+				assert.Empty(t, r.Header.Values("x-acsproxy-ascm-context"))
 				assert.True(t, strings.HasPrefix(r.Header.Get("Authorization"), "ACS3-HMAC-SHA256 Credential="+expectedKey+",SignedHeaders="))
 				assert.False(t, r.URL.Query().Has("AccessKeyId"))
 				assert.False(t, r.URL.Query().Has("SecurityToken"))
@@ -94,6 +95,7 @@ func TestRoleProviderReplaysChain(t *testing.T) {
 			defer server.Close()
 			t.Setenv("ALIBABA_CLOUD_STS_ENDPOINT", server.URL)
 			t.Setenv("STS_SCHEME", "HTTP")
+			t.Setenv("X-ACSPROXY-ASCM-CONTEXT", "test-context")
 			source := &staticRoleProvider{&provider.Credentials{AccessKeyId: "source-key", AccessKeySecret: "source-secret", SecurityToken: "source-token"}}
 			var roles []role.AssumeRoleProxyChain
 			for i := 0; i < hops; i++ {
@@ -229,6 +231,35 @@ func TestRoleProviderInvalidCredentialsRequestID(t *testing.T) {
 	require.ErrorContains(t, err, "sts-request-123")
 	for _, secret := range []string{"synthetic-key", "synthetic-secret", "synthetic-token"} {
 		require.NotContains(t, err.Error(), secret)
+	}
+}
+
+func TestRoleProviderRejectsUnusableSource(t *testing.T) {
+	sourceErr := errors.New("source is unavailable")
+	for _, tc := range []struct {
+		name, message string
+		source        *fakeProvider
+		cause         error
+	}{
+		{name: "provider failed", source: &fakeProvider{err: sourceErr}, cause: sourceErr, message: "source provider failed"},
+		{name: "provider timed out", source: &fakeProvider{err: context.DeadlineExceeded}, cause: context.DeadlineExceeded, message: "source provider"},
+		{name: "incomplete credentials", source: &fakeProvider{credentials: &provider.Credentials{AccessKeyId: "source-key"}}, message: "incomplete source credentials"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newRoleProvider(tc.source, []role.AssumeRoleProxyChain{{CloudAccountID: "100", RoleNameForPlay: "owner", RoleType: "user"}}, ClientConfig{RegionID: "cn-test"})
+			p.waitForSTS = func(context.Context) error {
+				t.Error("must validate source credentials before reserving STS capacity")
+				return nil
+			}
+
+			got, err := p.Credentials(t.Context())
+			require.ErrorContains(t, err, tc.message)
+			if tc.cause != nil {
+				require.ErrorIs(t, err, tc.cause)
+			}
+			require.Nil(t, got)
+			require.Nil(t, p.current)
+		})
 	}
 }
 

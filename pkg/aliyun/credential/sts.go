@@ -4,15 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/AliyunContainerService/ack-ram-tool/pkg/credentials/provider"
+	apiErr "github.com/AliyunContainerService/terway/pkg/aliyun/client/errors"
 	openapi "github.com/alibabacloud-go/darabonba-openapi/v2/client"
 	sts "github.com/alibabacloud-go/sts-20150401/v2/client"
 	"github.com/alibabacloud-go/tea/dara"
 	"k8s.io/utils/ptr"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 )
 
 func assumeRole(ctx context.Context, config ClientConfig, arn string, source *provider.Credentials) (*sts.AssumeRoleResponseBody, error) {
@@ -27,9 +28,9 @@ func assumeRole(ctx context.Context, config ClientConfig, arn string, source *pr
 	scheme := config.Scheme
 	switch {
 	case strings.HasPrefix(endpoint, "http://"):
-		scheme = "HTTP"
+		scheme = schemeHTTP
 	case strings.HasPrefix(endpoint, "https://"):
-		scheme = "HTTPS"
+		scheme = schemeHTTPS
 	}
 
 	sdkConfig := provideSDKV2Config(config, nil)
@@ -43,9 +44,6 @@ func assumeRole(ctx context.Context, config ClientConfig, arn string, source *pr
 	sdkConfig.GlobalParameters = &openapi.GlobalParameters{
 		Queries: map[string]*string{"RegionId": &config.RegionID},
 	}
-	if value := os.Getenv("X-ACSPROXY-ASCM-CONTEXT"); value != "" {
-		sdkConfig.GlobalParameters.Headers = map[string]*string{"x-acsproxy-ascm-context": &value}
-	}
 	client, err := sts.NewClient(sdkConfig)
 	if err != nil {
 		return nil, fmt.Errorf("initialize STS SDK client failed: %w", err)
@@ -57,7 +55,9 @@ func assumeRole(ctx context.Context, config ClientConfig, arn string, source *pr
 		RoleSessionName: ptr.To(fmt.Sprintf("terway-controlplane-%d", time.Now().Unix())),
 		DurationSeconds: ptr.To(int64(3600)),
 	}, &dara.RuntimeOptions{Autoretry: ptr.To(false)})
+	l := logf.FromContext(ctx)
 	if err != nil {
+		l.Info("STS AssumeRole failed", "requestID", apiErr.ErrRequestID(err))
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -66,5 +66,6 @@ func assumeRole(ctx context.Context, config ClientConfig, arn string, source *pr
 	if resp == nil || resp.Body == nil {
 		return nil, errors.New("empty STS SDK response")
 	}
+	l.Info("STS AssumeRole response received", "requestID", dara.StringValue(resp.Body.RequestId))
 	return resp.Body, nil
 }

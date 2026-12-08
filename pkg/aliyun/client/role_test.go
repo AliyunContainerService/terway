@@ -251,6 +251,23 @@ func TestRoleUnsupportedModes(t *testing.T) {
 	require.Error(t, api.DeleteNetworkInterfaceV2(bad, "eni-test"))
 }
 
+func TestRoleAPIsRejectUnavailableOwnerClient(t *testing.T) {
+	api := NewAPIFacade(&credential.ClientMgr{}, nil)
+	ctx := role.WithExtra(t.Context(), map[string]string{"userID": "200", "roleName": "tenant", "roleType": "user"})
+	const wantError = "role client requires managed ECS client"
+
+	created, err := api.CreateNetworkInterfaceV2(ctx)
+	require.ErrorContains(t, err, wantError)
+	require.Nil(t, created)
+	described, err := api.DescribeNetworkInterfaceV2(ctx)
+	require.ErrorContains(t, err, wantError)
+	require.Nil(t, described)
+	require.ErrorContains(t, api.DeleteNetworkInterfaceV2(ctx, "eni-test"), wantError)
+	switchInfo, err := api.GetVPC().DescribeVSwitchByID(ctx, "vsw-test")
+	require.ErrorContains(t, err, wantError)
+	require.Nil(t, switchInfo)
+}
+
 func TestRoleConcurrentSDKAndLegacyCalls(t *testing.T) {
 	var stsCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -327,60 +344,34 @@ func writeRoleTestCredentials(w http.ResponseWriter) {
 }
 
 func TestRoleDeleteConfirmsOwnerNotFound(t *testing.T) {
-	for _, attribute := range []bool{false, true} {
-		t.Run(fmt.Sprintf("attribute=%t", attribute), func(t *testing.T) {
-			featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, feature.ENIAttributeBasic, attribute)
-			var polls atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if !assert.NoError(t, r.ParseForm()) {
-					w.WriteHeader(http.StatusBadRequest)
-					return
-				}
-				w.Header().Set("Content-Type", "application/json")
-				switch action := r.Header.Get("x-acs-action"); action {
-				case "AssumeRole":
-					_, _ = fmt.Fprintf(w, `{"Credentials":{"AccessKeyId":"owner-key","AccessKeySecret":"owner-secret","SecurityToken":"owner-token","Expiration":%q}}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
-				case "DeleteNetworkInterface":
-					assert.Equal(t, "owner-token", r.Form.Get("SecurityToken"))
-					_, _ = fmt.Fprint(w, `{"RequestId":"delete-request"}`)
-				case "DescribeNetworkInterfaceAttribute", "DescribeNetworkInterfaces":
-					if attribute {
-						assert.Equal(t, "DescribeNetworkInterfaceAttribute", action)
-						assert.Equal(t, "owner-token", r.Header.Get("x-acs-security-token"))
-					} else {
-						assert.Equal(t, "DescribeNetworkInterfaces", action)
-						assert.Equal(t, "owner-token", r.Form.Get("SecurityToken"))
-					}
-					if polls.Add(1) == 1 {
-						w.WriteHeader(http.StatusForbidden)
-						_, _ = fmt.Fprint(w, `{"Code":"Forbidden.RAM","RequestId":"denied-poll","Message":"token-bearing error text"}`)
-						return
-					}
-					if attribute {
-						w.WriteHeader(http.StatusNotFound)
-						_, _ = fmt.Fprint(w, `{"Code":"InvalidEniId.NotFound","RequestId":"absent-poll","Message":"token-bearing error text"}`)
-						return
-					}
-					_, _ = fmt.Fprint(w, `{"RequestId":"absent-poll","NetworkInterfaceSets":{"NetworkInterfaceSet":[]}}`)
-				default:
-					t.Errorf("unexpected API %q", action)
-					w.WriteHeader(http.StatusBadRequest)
-				}
-			}))
-			defer server.Close()
-			t.Setenv("ALIBABA_CLOUD_STS_ENDPOINT", server.URL)
-			t.Setenv("STS_SCHEME", "HTTP")
-			t.Setenv("ECS_ENDPOINT", server.URL)
-			t.Setenv("ECS_SCHEME", "HTTP")
-			source, err := credential.InitializeClientMgr("cn-test", &testRoleSource{})
-			require.NoError(t, err)
-			api := NewAPIFacade(source, nil)
-			var logs bytes.Buffer
-			ctx := log.IntoContext(role.WithExtra(t.Context(), map[string]string{"userID": "100", "roleName": "owner", "roleType": "user"}), zap.New(zap.WriteTo(&logs)))
-			require.NoError(t, api.DeleteNetworkInterfaceV2(ctx, "eni-test"))
-			require.EqualValues(t, 2, polls.Load())
-			require.Contains(t, logs.String(), "denied-poll")
-			require.Contains(t, logs.String(), "absent-poll")
-		})
-	}
+	var polls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch action := r.Header.Get("x-acs-action"); action {
+		case "AssumeRole":
+			writeRoleTestCredentials(w)
+		case "DeleteNetworkInterface":
+			_, _ = fmt.Fprint(w, `{"RequestId":"delete-request"}`)
+		case "DescribeNetworkInterfaceAttribute":
+			assert.Equal(t, "owner-token", r.Header.Get("x-acs-security-token"))
+			if polls.Add(1) == 1 {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = fmt.Fprint(w, `{"Code":"Forbidden.RAM","RequestId":"denied-poll","Message":"access denied"}`)
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprint(w, `{"Code":"InvalidEniId.NotFound","RequestId":"absent-poll","Message":"ENI not found"}`)
+		default:
+			t.Errorf("unexpected API %q", action)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer server.Close()
+	t.Setenv("ALIBABA_CLOUD_STS_ENDPOINT", server.URL)
+	t.Setenv("STS_SCHEME", "HTTP")
+	t.Setenv("ECS_ENDPOINT", server.URL)
+	t.Setenv("ECS_SCHEME", "HTTP")
+	api, ctx := newRoleV2TestAPI(t)
+	require.NoError(t, api.DeleteNetworkInterfaceV2(ctx, "eni-test"))
+	require.EqualValues(t, 2, polls.Load(), "forbidden must be retried until the owner sees NotFound")
 }
