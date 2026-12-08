@@ -23,6 +23,15 @@ type APIFacade struct {
 
 func NewAPIFacade(clientSet credential.Client, limitConfig LimitConfig) *APIFacade {
 	rateLimiter := NewRateLimiter(limitConfig)
+	if manager, ok := clientSet.(*credential.ClientMgr); ok {
+		var waitForSTS func(context.Context) error
+		if _, configured := limitConfig["AssumeRole"]; configured {
+			waitForSTS = func(ctx context.Context) error {
+				return rateLimiter.Wait(ctx, "AssumeRole")
+			}
+		}
+		manager.SetAssumeRoleWait(waitForSTS)
+	}
 	tracer := otel.Tracer("aliyun-api")
 
 	return &APIFacade{
@@ -52,9 +61,13 @@ func (a *APIFacade) GetEFLOController() EFLOControl {
 }
 
 func (a *APIFacade) CreateNetworkInterfaceV2(ctx context.Context, opts ...CreateNetworkInterfaceOption) (*NetworkInterface, error) {
+	owner, err := a.ownerECS(ctx)
+	if err != nil {
+		return nil, err
+	}
 	switch GetBackendAPI(ctx) {
 	case BackendAPIECS:
-		return a.ecsService.CreateNetworkInterface(ctx, opts...)
+		return owner.CreateNetworkInterface(ctx, opts...)
 	case BackendAPIEFLO:
 		return a.efloService.CreateElasticNetworkInterfaceV2(ctx, opts...)
 	case BackendAPIEFLOHDENI:
@@ -64,10 +77,14 @@ func (a *APIFacade) CreateNetworkInterfaceV2(ctx context.Context, opts ...Create
 }
 
 func (a *APIFacade) DescribeNetworkInterfaceV2(ctx context.Context, opts ...DescribeNetworkInterfaceOption) ([]*NetworkInterface, error) {
+	owner, err := a.ownerECS(ctx)
+	if err != nil {
+		return nil, err
+	}
 	switch GetBackendAPI(ctx) {
 	case BackendAPIECS:
 		if eniID, ok := isSingleENIQuery(opts); ok && utilfeature.DefaultFeatureGate.Enabled(feature.ENIAttributeBasic) {
-			ni, err := a.ecsService.DescribeNetworkInterfaceAttribute(ctx, eniID)
+			ni, err := owner.DescribeNetworkInterfaceAttribute(ctx, eniID)
 			if err != nil {
 				if apiErr.ErrorCodeIsAny(err, apiErr.ErrInvalidENINotFound) {
 					return nil, nil
@@ -79,7 +96,7 @@ func (a *APIFacade) DescribeNetworkInterfaceV2(ctx context.Context, opts ...Desc
 			}
 			return []*NetworkInterface{ni}, nil
 		}
-		return a.ecsService.DescribeNetworkInterface2(ctx, opts...)
+		return owner.DescribeNetworkInterface2(ctx, opts...)
 	case BackendAPIEFLO:
 		return a.efloService.DescribeLeniNetworkInterface(ctx, opts...)
 	case BackendAPIEFLOHDENI:
@@ -105,6 +122,9 @@ func isSingleENIQuery(opts []DescribeNetworkInterfaceOption) (string, bool) {
 }
 
 func (a *APIFacade) AttachNetworkInterfaceV2(ctx context.Context, opts ...AttachNetworkInterfaceOption) error {
+	if err := validateRoleBackend(ctx); err != nil {
+		return err
+	}
 	switch GetBackendAPI(ctx) {
 	case BackendAPIECS:
 		return a.ecsService.AttachNetworkInterface(ctx, opts...)
@@ -117,6 +137,9 @@ func (a *APIFacade) AttachNetworkInterfaceV2(ctx context.Context, opts ...Attach
 }
 
 func (a *APIFacade) DetachNetworkInterfaceV2(ctx context.Context, opts ...DetachNetworkInterfaceOption) error {
+	if err := validateRoleBackend(ctx); err != nil {
+		return err
+	}
 	switch GetBackendAPI(ctx) {
 	case BackendAPIECS:
 		return a.ecsService.DetachNetworkInterface2(ctx, opts...)
@@ -129,9 +152,13 @@ func (a *APIFacade) DetachNetworkInterfaceV2(ctx context.Context, opts ...Detach
 }
 
 func (a *APIFacade) DeleteNetworkInterfaceV2(ctx context.Context, eniID string) error {
+	owner, err := a.ownerECS(ctx)
+	if err != nil {
+		return err
+	}
 	switch GetBackendAPI(ctx) {
 	case BackendAPIECS:
-		return a.ecsService.DeleteNetworkInterface(ctx, eniID)
+		return owner.DeleteNetworkInterface(ctx, eniID)
 	case BackendAPIEFLO:
 		return a.efloService.DeleteElasticNetworkInterface(ctx, eniID)
 	case BackendAPIEFLOHDENI:
@@ -177,9 +204,13 @@ func (a *APIFacade) UnAssignIpv6AddressesV2(ctx context.Context, eniID string, i
 }
 
 func (a *APIFacade) WaitForNetworkInterfaceV2(ctx context.Context, eniID string, status string, backoff wait.Backoff, ignoreNotExist bool) (*NetworkInterface, error) {
+	owner, err := a.ownerECS(ctx)
+	if err != nil {
+		return nil, err
+	}
 	switch GetBackendAPI(ctx) {
 	case BackendAPIECS:
-		return a.ecsService.WaitForNetworkInterface(ctx, eniID, status, backoff, ignoreNotExist)
+		return owner.WaitForNetworkInterface(ctx, eniID, status, backoff, ignoreNotExist)
 	case BackendAPIEFLO:
 		return a.efloService.WaitForLeniNetworkInterface(ctx, eniID, status, backoff, ignoreNotExist)
 	}

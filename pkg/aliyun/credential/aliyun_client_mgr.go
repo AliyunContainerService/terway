@@ -21,9 +21,13 @@ import (
 	"github.com/aliyun/alibaba-cloud-sdk-go/services/eflo"
 	"github.com/aliyun/alibaba-cloud-sdk-go/services/vpc"
 	credential "github.com/aliyun/credentials-go/credentials"
+	"k8s.io/apimachinery/pkg/util/cache"
 	"k8s.io/utils/ptr"
 )
 
+// Client provides Alibaba Cloud SDK clients. V2 SDK getters (ECSV2, EFLOV2,
+// EFLOController) return a per-call shallow copy and must not be cached across
+// goroutines.
 type Client interface {
 	ECS() *ecs.Client
 	ECSV2() *ecs20140526.Client
@@ -40,12 +44,22 @@ var (
 
 var _ credentials.CredentialsProvider = &V1Warp{}
 
+const (
+	v1CredentialTimeout = 15 * time.Second
+	v1RequestTimeout    = 20 * time.Second
+)
+
 type V1Warp struct {
 	providers provider.CredentialsProvider
+	timeout   time.Duration
 }
 
 func (a *V1Warp) GetCredentials() (*credentials.Credentials, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	timeout := a.timeout
+	if timeout <= 0 {
+		timeout = v1CredentialTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cr, err := a.providers.Credentials(ctx)
 	if err != nil {
@@ -63,6 +77,67 @@ func (a *V1Warp) GetProviderName() string {
 	return "chaining"
 }
 
+var _ credential.Credential = &v2Warp{}
+
+// v2Warp adapts a CredentialsProvider for the v2 OpenAPI SDK directly without
+// wrapping it in ack-ram-tool's SemaphoreProvider(MaxWeight: 1), preserving
+// concurrent cached reads, singleflight refresh dedup and timeout error types.
+type v2Warp struct {
+	providers provider.CredentialsProvider
+	timeout   time.Duration
+}
+
+func (a *v2Warp) GetCredential() (*credential.CredentialModel, error) {
+	timeout := a.timeout
+	if timeout <= 0 {
+		timeout = v1CredentialTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cr, err := a.providers.Credentials(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &credential.CredentialModel{
+		AccessKeyId:     ptr.To(cr.AccessKeyId),
+		AccessKeySecret: ptr.To(cr.AccessKeySecret),
+		SecurityToken:   ptr.To(cr.SecurityToken),
+		Type:            ptr.To("role_chain"),
+	}, nil
+}
+
+func (a *v2Warp) GetAccessKeyId() (*string, error) {
+	cr, err := a.GetCredential()
+	if err != nil {
+		return nil, err
+	}
+	return cr.AccessKeyId, nil
+}
+
+func (a *v2Warp) GetAccessKeySecret() (*string, error) {
+	cr, err := a.GetCredential()
+	if err != nil {
+		return nil, err
+	}
+	return cr.AccessKeySecret, nil
+}
+
+func (a *v2Warp) GetSecurityToken() (*string, error) {
+	cr, err := a.GetCredential()
+	if err != nil {
+		return nil, err
+	}
+	return cr.SecurityToken, nil
+}
+
+func (a *v2Warp) GetBearerToken() *string {
+	return nil
+}
+
+func (a *v2Warp) GetType() *string {
+	return ptr.To("role_chain")
+}
+
 type headerTransport struct {
 	headers map[string]string
 }
@@ -76,7 +151,7 @@ func (m *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func provideSDKConfig(config ClientConfig) *sdk.Config {
 	sdkConfig := &sdk.Config{
-		Timeout:   20 * time.Second,
+		Timeout:   v1RequestTimeout,
 		Transport: http.DefaultTransport,
 		UserAgent: kubernetesAlicloudIdentity,
 		Scheme:    config.Scheme,
@@ -92,6 +167,28 @@ func provideSDKConfig(config ClientConfig) *sdk.Config {
 	return sdkConfig
 }
 
+// v2HTTPClient implements dara.HttpClient on top of a cloned http.DefaultTransport
+// so concurrent v2 SDK calls avoid tea/dara's httpClient.Timeout data race while
+// keeping per-request ProxyFromEnvironment evaluation and bounded timeouts.
+type v2HTTPClient struct {
+	client *http.Client
+}
+
+func newV2HTTPClient() *v2HTTPClient {
+	return &v2HTTPClient{
+		client: &http.Client{
+			Transport: http.DefaultTransport.(*http.Transport).Clone(),
+			Timeout:   v1RequestTimeout,
+		},
+	}
+}
+
+func (c *v2HTTPClient) Call(req *http.Request, _ *http.Transport) (*http.Response, error) {
+	return c.client.Do(req)
+}
+
+var defaultV2HTTPClient = newV2HTTPClient()
+
 func provideSDKV2Config(config ClientConfig, credential credential.Credential) *openapi.Config {
 	return &openapi.Config{
 		UserAgent:    ptr.To(kubernetesAlicloudIdentity),
@@ -100,6 +197,7 @@ func provideSDKV2Config(config ClientConfig, credential credential.Credential) *
 		Network:      ptr.To(config.NetworkType),
 		Credential:   credential,
 		EndpointType: ptr.To(config.EndpointType),
+		HttpClient:   defaultV2HTTPClient,
 	}
 }
 
@@ -115,7 +213,9 @@ func ProviderV2(providers provider.CredentialsProvider) credential.Credential {
 
 // ClientMgr manager of aliyun openapi clientset
 type ClientMgr struct {
-	provider provider.CredentialsProvider
+	roleClients    *cache.LRUExpireCache
+	assumeRoleWait func(context.Context) error
+	provider       provider.CredentialsProvider
 
 	regionID string
 
@@ -134,24 +234,44 @@ func (c *ClientMgr) RegionID() string {
 }
 
 func (c *ClientMgr) ECS() *ecs.Client {
+	if c.ecsClient == nil {
+		return nil
+	}
 	return c.ecsClient.GetClient()
 }
 
 func (c *ClientMgr) ECSV2() *ecs20140526.Client {
+	if c.ecsV2Client == nil {
+		return nil
+	}
 	return c.ecsV2Client.GetClient()
 }
 
 func (c *ClientMgr) VPC() *vpc.Client {
+	if c.vpcClient == nil {
+		return nil
+	}
 	return c.vpcClient.GetClient()
 }
+
 func (c *ClientMgr) EFLO() *eflo.Client {
+	if c.efloClient == nil {
+		return nil
+	}
 	return c.efloClient.GetClient()
 }
+
 func (c *ClientMgr) EFLOV2() *eflo20220530.Client {
+	if c.efloV2Client == nil {
+		return nil
+	}
 	return c.efloV2Client.GetClient()
 }
 
 func (c *ClientMgr) EFLOController() *eflocontroller20221215.Client {
+	if c.efloControllerClient == nil {
+		return nil
+	}
 	return c.efloControllerClient.GetClient()
 }
 

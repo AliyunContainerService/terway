@@ -279,7 +279,12 @@ func (e *ecsClientImpl) GetClient() *ecs.Client {
 }
 
 func (e *ecsV2ClientImpl) GetClient() *ecs20140526.Client {
-	return e.client
+	if e.client == nil {
+		return nil
+	}
+	// Shallow copy avoids darabonba-openapi's unsynchronized client.Headers write race.
+	cp := *e.client
+	return &cp
 }
 
 func (v *vpcClientImpl) GetClient() *vpc.Client {
@@ -291,9 +296,17 @@ func (e *efloClientImpl) GetClient() *eflo.Client {
 }
 
 func (e *efloV2ClientImpl) GetClient() *eflo20220530.Client {
-	return e.client
+	if e.client == nil {
+		return nil
+	}
+	cp := *e.client
+	return &cp
 }
 
 func (e *efloControllerClientImpl) GetClient() *eflocontroller20221215.Client {
-	return e.client
+	if e.client == nil {
+		return nil
+	}
+	cp := *e.client
+	return &cp
 }
