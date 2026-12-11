@@ -258,13 +258,6 @@ func (m *ReconcilePod) podCreate(ctx context.Context, pod *corev1.Pod) (reconcil
 	}
 
 	// 2. cr is not found , so we will create new
-	nodeInfo, allocs, err := m.parse(ctx, pod, node)
-	if err != nil {
-		return reconcile.Result{}, fmt.Errorf("error parse config, %w", err)
-	}
-
-	l.Info("creating eni")
-
 	podENI := &v1beta1.PodENI{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      pod.Name,
@@ -276,29 +269,26 @@ func (m *ReconcilePod) podCreate(ctx context.Context, pod *corev1.Pod) (reconcil
 				types.PodUID: string(pod.UID),
 			},
 			Labels: map[string]string{
-				types.ENIRelatedNodeName: nodeInfo.NodeName,
+				types.ENIRelatedNodeName: node.Name,
 			},
 		},
 	}
 
-	if utils.ISLingJunNode(node.Labels) {
-		crNode := &v1beta1.Node{}
-		err = m.client.Get(ctx, k8stypes.NamespacedName{Name: node.Name}, crNode)
-		if err != nil {
-			return reconcile.Result{}, err
-		}
-		backend := aliyunClient.BackendAPIEFLO
-
-		switch crNode.Annotations[types.ENOApi] {
-		case types.APIEcsHDeni, types.APIEcs:
-			backend = aliyunClient.BackendAPIECS
-		case types.APIEnoHDeni:
-			backend = aliyunClient.BackendAPIEFLOHDENI
-		}
-
-		podENI.Annotations[types.ENOApi] = crNode.Annotations[types.ENOApi]
-		ctx = aliyunClient.SetBackendAPI(ctx, backend)
+	nb, err := m.resolveNodeBackend(ctx, node)
+	if err != nil {
+		return reconcile.Result{}, err
 	}
+	if utils.ISLingJunNode(node.Labels) {
+		podENI.Annotations[types.ENOApi] = nb.enoAPI
+		ctx = aliyunClient.SetBackendAPI(ctx, nb.api)
+	}
+
+	nodeInfo, allocs, err := m.parse(ctx, pod, node)
+	if err != nil {
+		return reconcile.Result{}, fmt.Errorf("error parse config, %w", err)
+	}
+
+	l.Info("creating eni")
 
 	defer func() {
 		if err != nil {
@@ -425,6 +415,13 @@ func (m *ReconcilePod) parse(ctx context.Context, pod *corev1.Pod, node *corev1.
 	if err != nil {
 		return nil, nil, fmt.Errorf("error parse pod annotation, %w", err)
 	}
+	for _, n := range anno.PodNetworks {
+		if n.HasRole() {
+			if err := common.ValidateRoleBackend(aliyunClient.GetBackendAPI(ctx)); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
 
 	allocs, err := m.ParsePodNetworksFromAnnotation(ctx, nodeInfo.ZoneID, anno)
 	if err != nil {
@@ -519,6 +516,13 @@ func (m *ReconcilePod) parse(ctx context.Context, pod *corev1.Pod, node *corev1.
 // 1. update pod uid
 // 2. re-generate the target spec
 func (m *ReconcilePod) reConfig(ctx context.Context, pod *corev1.Pod, prePodENI *v1beta1.PodENI, node *corev1.Node) (reconcile.Result, error) {
+	nb, err := m.resolveNodeBackend(ctx, node)
+	if err != nil {
+		return reconcile.Result{}, err
+	}
+	if err := validatePodENIRoleBackend(prePodENI, nb.api); err != nil {
+		return reconcile.Result{}, err
+	}
 	if prePodENI.Labels == nil {
 		prePodENI.Labels = make(map[string]string)
 	}
@@ -535,29 +539,14 @@ func (m *ReconcilePod) reConfig(ctx context.Context, pod *corev1.Pod, prePodENI 
 		changed = true
 	}
 
-	if utils.ISLingJunNode(node.Labels) {
-		crNode := &v1beta1.Node{}
-		err := m.client.Get(ctx, k8stypes.NamespacedName{Name: node.Name}, crNode)
-		if err != nil {
-			return reconcile.Result{}, err
-		}
-		enoAPI, ok := crNode.Annotations[types.ENOApi]
-		if ok {
-			if prePodENI.Annotations[types.ENOApi] != enoAPI {
-				prePodENI.Annotations[types.ENOApi] = enoAPI
-				changed = true
-			}
-		} else {
-			if _, ok := prePodENI.Annotations[types.ENOApi]; ok {
-				delete(prePodENI.Annotations, types.ENOApi)
-				changed = true
-			}
-		}
-	} else {
-		if _, ok := prePodENI.Annotations[types.ENOApi]; ok {
-			delete(prePodENI.Annotations, types.ENOApi)
+	if nb.hasENOAPI {
+		if prePodENI.Annotations[types.ENOApi] != nb.enoAPI {
+			prePodENI.Annotations[types.ENOApi] = nb.enoAPI
 			changed = true
 		}
+	} else if _, ok := prePodENI.Annotations[types.ENOApi]; ok {
+		delete(prePodENI.Annotations, types.ENOApi)
+		changed = true
 	}
 
 	if changed {
@@ -566,7 +555,7 @@ func (m *ReconcilePod) reConfig(ctx context.Context, pod *corev1.Pod, prePodENI 
 	}
 
 	prePodENI.Status.Phase = v1beta1.ENIPhaseBinding
-	err := m.client.Status().Update(ctx, prePodENI)
+	err = m.client.Status().Update(ctx, prePodENI)
 	return reconcile.Result{}, err
 }
 
@@ -655,6 +644,7 @@ func (m *ReconcilePod) createENI(ctx context.Context, allocs *[]*v1beta1.Allocat
 
 			// store cr
 			cr := common.ToNetworkInterfaceCR(eni)
+			cr.Spec.ExtraConfig = alloc.ExtraConfig
 			controllerutil.AddFinalizer(cr, types.FinalizerENI)
 			cr.Spec.PodENIRef = &corev1.ObjectReference{
 				Kind:      "Pod",
@@ -672,7 +662,7 @@ func (m *ReconcilePod) createENI(ctx context.Context, allocs *[]*v1beta1.Allocat
 			err = m.client.Create(ctx, cr)
 			if err != nil {
 				// delete the eni, as we can not store the eni info
-				rollbackCtx := context.Background()
+				rollbackCtx := context.WithoutCancel(ctx)
 
 				innerErr := retry.OnError(backoff.Backoff(backoff.ENIRelease).Backoff, func(err error) bool {
 					return true

@@ -171,6 +171,10 @@ func (r *ReconcileNetworkInterface) getECSBackoff(niName string) backoff.Extende
 
 func (r *ReconcileNetworkInterface) attach(ctx context.Context, networkInterface *v1beta1.NetworkInterface) (reconcile.Result, error) {
 	var err error
+	ctx, err = r.ownerContext(ctx, networkInterface)
+	if err != nil {
+		return reconcile.Result{}, err
+	}
 
 	if networkInterface.Status.InstanceID != "" {
 		var resp []*aliyunClient.NetworkInterface
@@ -349,6 +353,10 @@ func (r *ReconcileNetworkInterface) attach(ctx context.Context, networkInterface
 
 func (r *ReconcileNetworkInterface) detach(ctx context.Context, networkInterface *v1beta1.NetworkInterface) (reconcile.Result, error) {
 	var err error
+	ctx, err = r.ownerContext(ctx, networkInterface)
+	if err != nil {
+		return reconcile.Result{}, err
+	}
 
 	backend := r.resolveBackendAPI(ctx, networkInterface)
 	ctx = aliyunClient.SetBackendAPI(ctx, backend)
@@ -503,11 +511,19 @@ func (r *ReconcileNetworkInterface) detach(ctx context.Context, networkInterface
 }
 
 func (r *ReconcileNetworkInterface) delete(ctx context.Context, networkInterface *v1beta1.NetworkInterface) error {
+	ctx, err := r.ownerContext(ctx, networkInterface)
+	if err != nil {
+		return err
+	}
 	backend := r.resolveBackendAPI(ctx, networkInterface)
 	ctx = aliyunClient.SetBackendAPI(ctx, backend)
 
-	err := r.aliyun.DeleteNetworkInterfaceV2(ctx, networkInterface.Name)
+	err = r.aliyun.DeleteNetworkInterfaceV2(ctx, networkInterface.Name)
 	if err != nil {
+		if r.record != nil {
+			r.record.Eventf(networkInterface, nil, corev1.EventTypeWarning, types.EventDeleteENIFailed, types.ActionDeleteENI,
+				"Failed to delete ENI %s: %v", networkInterface.Name, err)
+		}
 		return err
 	}
 	r.resourceBackoff.Del(networkInterface.Name)

@@ -13,6 +13,7 @@ require (
 	github.com/alibabacloud-go/ecs-20140526/v7 v7.11.4
 	github.com/alibabacloud-go/eflo-20220530/v2 v2.0.9
 	github.com/alibabacloud-go/eflo-controller-20221215/v3 v3.1.0
+	github.com/alibabacloud-go/sts-20150401/v2 v2.1.0
 	github.com/alibabacloud-go/tea v1.5.2
 	github.com/aliyun/alibaba-cloud-sdk-go v1.63.107
 	github.com/aliyun/credentials-go v1.4.5

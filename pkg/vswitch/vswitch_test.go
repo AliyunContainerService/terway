@@ -380,6 +380,15 @@ func TestSwitchPool_GetOne_WithMostPolicy_GetByIDError(t *testing.T) {
 	// Should select vsw-2 which has the most available IPs (20)
 	assert.Equal(t, "vsw-2", sw.ID)
 	assert.Equal(t, int64(20), sw.AvailableIPCount)
+
+	lookupErr := errors.New("describe vswitch failed")
+	openAPI.On("DescribeVSwitchByID", mock.Anything, "vsw-fail").Return(nil, lookupErr).Once()
+	sw, err = switchPool.GetOne(context.Background(), openAPI, "zone-1", []string{"vsw-fail"}, &SelectOptions{
+		VSwitchSelectPolicy: VSwitchSelectionPolicyMost,
+	})
+	assert.Nil(t, sw)
+	assert.ErrorIs(t, err, ErrNoAvailableVSwitch)
+	assert.ErrorIs(t, err, lookupErr)
 }
 
 // TestSwitchPool_GetOne_FallbackSwitches_IPNotEnough tests the scenario where fallback switches

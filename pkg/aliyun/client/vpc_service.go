@@ -37,6 +37,10 @@ func NewVPCService(clientSet credential.Client, rateLimiter *RateLimiter, tracer
 
 // DescribeVSwitchByID get vsw by id
 func (a *VPCService) DescribeVSwitchByID(ctx context.Context, vSwitchID string) (*vpc.VSwitch, error) {
+	owner, ownerErr := ownerClient(ctx, a.ClientSet)
+	if ownerErr != nil {
+		return nil, ownerErr
+	}
 	ctx, span := a.Tracer.Start(ctx, APIDescribeVSwitches)
 	defer span.End()
 
@@ -51,7 +55,7 @@ func (a *VPCService) DescribeVSwitchByID(ctx context.Context, vSwitchID string) 
 	l := LogFields(logf.FromContext(ctx), req)
 
 	start := time.Now()
-	resp, err := a.ClientSet.VPC().DescribeVSwitches(req)
+	resp, err := owner.VPC().DescribeVSwitches(req)
 	metric.OpenAPILatency.WithLabelValues(APIDescribeVSwitches, fmt.Sprint(err != nil)).Observe(metric.MsSince(start))
 	if err != nil {
 		err = apiErr.WarpError(err)

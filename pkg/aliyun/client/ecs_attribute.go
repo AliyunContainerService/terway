@@ -146,6 +146,9 @@ func FromAttributeResp(in *ecs20140526.DescribeNetworkInterfaceAttributeResponse
 func (a *ECSService) describeNetworkInterfaceByID(ctx context.Context, eniID string) ([]*NetworkInterface, error) {
 	if utilfeature.DefaultFeatureGate.Enabled(feature.ENIAttributeBasic) {
 		ni, err := a.DescribeNetworkInterfaceAttribute(ctx, eniID)
+		if apiErr.ErrorCodeIs(err, apiErr.ErrInvalidENINotFound) {
+			return nil, nil
+		}
 		if err != nil {
 			return nil, err
 		}

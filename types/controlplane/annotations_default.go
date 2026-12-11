@@ -17,11 +17,15 @@ limitations under the License.
 package controlplane
 
 import (
+	"encoding/json"
+
+	"github.com/AliyunContainerService/terway/pkg/aliyun/role"
 	"github.com/AliyunContainerService/terway/pkg/apis/network.alibabacloud.com/v1beta1"
 	"github.com/AliyunContainerService/terway/types/route"
 )
 
 type PodNetworks struct {
+	role.Config
 	VSwitchOptions              []string                     `json:"vSwitchOptions"`
 	SecurityGroupIDs            []string                     `json:"securityGroupIDs"`
 	Interface                   string                       `json:"interface"`
@@ -33,4 +37,77 @@ type PodNetworks struct {
 	DefaultRoute                bool                         `json:"defaultRoute"`
 
 	AllocationType *v1beta1.AllocationType `json:"allocationType"`
+}
+
+func (n *PodNetworks) UnmarshalJSON(data []byte) error {
+	type network PodNetworks
+	if err := json.Unmarshal(data, (*network)(n)); err != nil {
+		return err
+	}
+	_, err := n.Roles()
+	return err
+}
+
+const (
+	extraKeyUserID               = "userID"
+	extraKeyRoleName             = "roleName"
+	extraKeyRoleType             = "roleType"
+	extraKeyAssumeRoleProxyChain = "assumeRoleProxyChain"
+)
+
+func GetUserID(extra map[string]string) string {
+	return extra[extraKeyUserID]
+}
+
+func SetUserID(extra map[string]string, id string) {
+	if id == "" {
+		return
+	}
+	extra[extraKeyUserID] = id
+}
+
+func GetRoleName(extra map[string]string) string {
+	return extra[extraKeyRoleName]
+}
+
+func SetRoleName(extra map[string]string, name string) {
+	if name == "" {
+		return
+	}
+	extra[extraKeyRoleName] = name
+}
+
+func GetRoleType(extra map[string]string) string {
+	return extra[extraKeyRoleType]
+}
+
+func SetRoleType(extra map[string]string, roleType string) {
+	if roleType == "" {
+		return
+	}
+	extra[extraKeyRoleType] = roleType
+}
+
+func SetAssumeRoleProxyChain(extraConfig map[string]string, assumeRoleProxyChains []role.AssumeRoleProxyChain) error {
+	if len(assumeRoleProxyChains) == 0 {
+		return nil
+	}
+	out, err := json.Marshal(assumeRoleProxyChains)
+	if err != nil {
+		return err
+	}
+	extraConfig[extraKeyAssumeRoleProxyChain] = string(out)
+	return nil
+}
+
+func GetAssumeRoleProxyChain(extraConfig map[string]string) []role.AssumeRoleProxyChain {
+	raw := extraConfig[extraKeyAssumeRoleProxyChain]
+	if raw == "" {
+		return nil
+	}
+	var assumeRoleProxyChains []role.AssumeRoleProxyChain
+	if err := json.Unmarshal([]byte(raw), &assumeRoleProxyChains); err != nil {
+		return nil
+	}
+	return assumeRoleProxyChains
 }
