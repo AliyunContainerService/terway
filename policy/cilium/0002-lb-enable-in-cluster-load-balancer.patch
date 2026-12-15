@@ -1,7 +1,7 @@
-From 752212cae62b5ad6808fce9e79776e21f8eaf7a3 Mon Sep 17 00:00:00 2001
+From 52d1d8af8b30154f6e397aab33c626aef4aabc80 Mon Sep 17 00:00:00 2001
 From: l1b0k <libokang.lbk@alibaba-inc.com>
 Date: Thu, 13 Nov 2025 15:02:38 +0800
-Subject: [PATCH 02/11] lb: enable in cluster load balancer
+Subject: [PATCH 02/12] lb: enable in cluster load balancer
 
 Signed-off-by: l1b0k <libokang.lbk@alibaba-inc.com>
 ---

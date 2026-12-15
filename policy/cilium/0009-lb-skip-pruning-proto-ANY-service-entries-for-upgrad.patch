@@ -1,7 +1,7 @@
-From 1255d769d77a2ec6457908b2bb5f2819e4a1b0fd Mon Sep 17 00:00:00 2001
+From 0c543aac9b37cfa5d0db7ee9dc4e5a400caad1bd Mon Sep 17 00:00:00 2001
 From: l1b0k <libokang.lbk@alibaba-inc.com>
 Date: Tue, 2 Jun 2026 17:35:02 +0800
-Subject: [PATCH 09/11] lb: skip pruning proto=ANY service entries for upgrade
+Subject: [PATCH 09/12] lb: skip pruning proto=ANY service entries for upgrade
  compatibility
 
 During upgrade from cilium 1.16 (proto=ANY) to 1.18 (proto=TCP/UDP),

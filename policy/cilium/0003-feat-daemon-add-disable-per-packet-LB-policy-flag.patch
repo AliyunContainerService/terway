@@ -1,7 +1,7 @@
-From 115824f612d4200cd6c88f21d3f40ad42ae2ad17 Mon Sep 17 00:00:00 2001
+From 40f27f7730b7a04edcf61551adfc067dfd91391d Mon Sep 17 00:00:00 2001
 From: l1b0k <libokang.lbk@alibaba-inc.com>
 Date: Thu, 13 Nov 2025 15:08:54 +0800
-Subject: [PATCH 03/11] feat(daemon): add disable per-packet LB policy flag
+Subject: [PATCH 03/12] feat(daemon): add disable per-packet LB policy flag
 
 Signed-off-by: l1b0k <libokang.lbk@alibaba-inc.com>
 ---

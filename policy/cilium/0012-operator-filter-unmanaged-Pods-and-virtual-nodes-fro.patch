@@ -1,0 +1,125 @@
+From 1745e30ede3deb9980b8959ae771c08db03755c3 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?=E9=99=B6=E5=B0=BC?= <taoni.nt@alibaba-inc.com>
+Date: Tue, 15 Dec 2026 21:45:07 +0800
+Subject: [PATCH 12/12] operator: filter unmanaged Pods and virtual nodes from
+ informers
+
+Signed-off-by: TonyNee <taoni.nt@alibaba-inc.com>
+---
+ operator/endpointgc/gc.go      | 15 ++++++++++++---
+ operator/k8s/resource_ctors.go | 15 +++++++++++++--
+ operator/watchers/node.go      | 10 ++++++++--
+ 3 files changed, 33 insertions(+), 7 deletions(-)
+
+diff --git a/operator/endpointgc/gc.go b/operator/endpointgc/gc.go
+index bb46012777..c6411ebb5b 100644
+--- a/operator/endpointgc/gc.go
++++ b/operator/endpointgc/gc.go
+@@ -176,7 +176,7 @@ func (g *GC) checkIfCEPShouldBeDeleted(ctx context.Context, cep *cilium_api_v2.C
+ 	for _, owner := range cep.ObjectMeta.OwnerReferences {
+ 		switch owner.Kind {
+ 		case "Pod":
+-			result := g.checkPodForCEP(resource.Key{Name: owner.Name, Namespace: cep.Namespace}, podStore, scopedLog)
++			result := g.checkPodForCEP(ctx, resource.Key{Name: owner.Name, Namespace: cep.Namespace}, podStore, scopedLog)
+ 			if result.validated {
+ 				return result.shouldBeDeleted
+ 			}
+@@ -189,6 +189,7 @@ func (g *GC) checkIfCEPShouldBeDeleted(ctx context.Context, cep *cilium_api_v2.C
+ 		// Check for a Pod in case none of the owners existed
+ 		// This keeps the old behavior even if OwnerReferences are missing
+ 		result := g.checkPodForCEP(
++			ctx,
+ 			resource.Key{Name: cep.Name, Namespace: cep.Namespace}, podStore, scopedLog)
+ 		if result.validated {
+ 			return result.shouldBeDeleted
+@@ -197,13 +198,21 @@ func (g *GC) checkIfCEPShouldBeDeleted(ctx context.Context, cep *cilium_api_v2.C
+ 	return true
+ }
+ 
+-func (g *GC) checkPodForCEP(key resource.Key, podStore resource.Store[*slim_corev1.Pod], scopedLog *slog.Logger) deleteCheckResult {
++func (g *GC) checkPodForCEP(ctx context.Context, key resource.Key, podStore resource.Store[*slim_corev1.Pod], scopedLog *slog.Logger) deleteCheckResult {
+ 	pod, exists, err := podStore.GetByKey(key)
+ 	if err != nil {
+ 		scopedLog.Warn("Unable to get pod from store", logfields.Error, err)
+ 	}
+ 	if !exists {
+-		return deleteCheckResult{validated: false}
++		// A Pod outside the informer selector may still own a live CEP.
++		pod, err = g.clientset.Slim().CoreV1().Pods(key.Namespace).Get(ctx, key.Name, metav1.GetOptions{})
++		if k8serrors.IsNotFound(err) {
++			return deleteCheckResult{validated: false}
++		}
++		if err != nil {
++			scopedLog.WarnContext(ctx, "Unable to verify Pod for CiliumEndpoint GC", logfields.Error, err)
++			return deleteCheckResult{validated: true, shouldBeDeleted: false}
++		}
+ 	}
+ 	// In Kubernetes Jobs, Pods can be left in Kubernetes until the Job
+ 	// is deleted. If the Job is never deleted, Cilium will never receive a Pod
+diff --git a/operator/k8s/resource_ctors.go b/operator/k8s/resource_ctors.go
+index db40eae8ff..3d5c6aeb72 100644
+--- a/operator/k8s/resource_ctors.go
++++ b/operator/k8s/resource_ctors.go
+@@ -98,14 +98,25 @@ func CiliumBGPNodeConfigOverrideResource(lc cell.Lifecycle, cs client.Clientset,
+ 	return resource.New[*cilium_api_v2.CiliumBGPNodeConfigOverride](lc, lw, resource.WithMetric("CiliumBGPNodeConfigOverride")), nil
+ }
+ 
++func appendSelector(existing, required string) string {
++	if existing == "" {
++		return required
++	}
++	return existing + "," + required
++}
++
+ func PodResource(lc cell.Lifecycle, cs client.Clientset, opts ...func(*metav1.ListOptions)) (resource.Resource[*slim_corev1.Pod], error) {
+ 	if !cs.IsEnabled() {
+ 		return nil, nil
+ 	}
+-	lw := utils.ListerWatcherWithModifiers(
++	lw := utils.ListerWatcherWithModifier(
+ 		utils.ListerWatcherFromTyped[*slim_corev1.PodList](cs.Slim().CoreV1().Pods("")),
+-		opts...,
++		func(options *metav1.ListOptions) {
++			options.FieldSelector = appendSelector(options.FieldSelector, "spec.nodeName!=")
++			options.LabelSelector = appendSelector(options.LabelSelector, "k8s.aliyun.com/ignore-by-terway!=true,alibabacloud.com/acs!=true")
++		},
+ 	)
++	lw = utils.ListerWatcherWithModifiers(lw, opts...)
+ 
+ 	indexers := cache.Indexers{
+ 		// The index will be used only by Operator Managing CIDs to reconcile NS labels changes.
+diff --git a/operator/watchers/node.go b/operator/watchers/node.go
+index 6a5e1284e8..37d05a0fa3 100644
+--- a/operator/watchers/node.go
++++ b/operator/watchers/node.go
+@@ -10,6 +10,7 @@ import (
+ 	"time"
+ 
+ 	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+ 	"k8s.io/apimachinery/pkg/runtime/schema"
+ 	"k8s.io/client-go/tools/cache"
+ 	"k8s.io/client-go/util/workqueue"
+@@ -25,7 +26,7 @@ var (
+ 	// nodeSyncOnce is used to make sure nodesInit is only setup once.
+ 	nodeSyncOnce sync.Once
+ 
+-	// slimNodeStore contains all cluster nodes store as slim_core.Node
++	// slimNodeStore contains Kubernetes nodes other than Virtual Kubelet nodes.
+ 	slimNodeStore cache.Store
+ 
+ 	// slimNodeStoreSynced is closed once the slimNodeStore is synced
+@@ -77,7 +78,12 @@ func nodesInit(wg *sync.WaitGroup, slimClient slimclientset.Interface, stopCh <-
+ 			workqueue.TypedRateLimitingQueueConfig[string]{Name: "node-queue"},
+ 		)
+ 		slimNodeStore, nodeController = informer.NewInformer(
+-			utils.ListerWatcherFromTyped[*slim_corev1.NodeList](slimClient.CoreV1().Nodes()),
++			utils.ListerWatcherWithModifier(
++				utils.ListerWatcherFromTyped[*slim_corev1.NodeList](slimClient.CoreV1().Nodes()),
++				func(options *metav1.ListOptions) {
++					options.LabelSelector = "type!=virtual-kubelet"
++				},
++			),
+ 			&slim_corev1.Node{},
+ 			0,
+ 			cache.ResourceEventHandlerFuncs{

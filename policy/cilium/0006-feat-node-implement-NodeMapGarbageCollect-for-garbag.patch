@@ -1,7 +1,7 @@
-From 661ce8370051ac319f9f302f107f7ef9f3eefe96 Mon Sep 17 00:00:00 2001
+From aed87cf6b6712cb5f8ed5fcf4f0444b9cda9ad6d Mon Sep 17 00:00:00 2001
 From: l1b0k <libokang.lbk@alibaba-inc.com>
 Date: Mon, 9 Mar 2026 16:27:19 +0800
-Subject: [PATCH 06/11] feat(node): implement NodeMapGarbageCollect for garbage
+Subject: [PATCH 06/12] feat(node): implement NodeMapGarbageCollect for garbage
  collection of stale BPF node map entries
 
 Signed-off-by: l1b0k <libokang.lbk@alibaba-inc.com>
