@@ -1,7 +1,7 @@
-From f6d37d9e884b96e175424e13bb12c256336c5d5b Mon Sep 17 00:00:00 2001
+From bb66b175794e493a8d38d6f48e15109f958c4417 Mon Sep 17 00:00:00 2001
 From: l1b0k <libokang.lbk@alibaba-inc.com>
 Date: Tue, 21 Oct 2025 15:26:32 +0800
-Subject: [PATCH 01/11] terway: cni
+Subject: [PATCH 01/12] terway: cni
 
 Signed-off-by: l1b0k <libokang.lbk@alibaba-inc.com>
 ---

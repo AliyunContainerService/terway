@@ -1,7 +1,7 @@
-From e699d5794f2fa9a20505555de3004ffc198ac69e Mon Sep 17 00:00:00 2001
+From 088349e9645b50341348c3e0ee719cd7c89483bd Mon Sep 17 00:00:00 2001
 From: l1b0k <libokang.lbk@alibaba-inc.com>
 Date: Sat, 19 Sep 2026 15:06:00 +0800
-Subject: [PATCH 11/11] bpf: remove socket LB complexity test configurations
+Subject: [PATCH 11/12] bpf: remove socket LB complexity test configurations
 
 Keep the IPv6 socket LB inlining workaround scoped to the runtime code by removing the two added complexity-test configurations.
 

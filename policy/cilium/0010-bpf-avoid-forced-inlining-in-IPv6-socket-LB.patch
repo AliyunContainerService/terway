@@ -1,7 +1,7 @@
-From ff47c406a16036cc570ec9e0c4192fcc71c9198d Mon Sep 17 00:00:00 2001
+From 608d2c403182fab4e6740652e6161856cf6f97a2 Mon Sep 17 00:00:00 2001
 From: l1b0k <libokang.lbk@alibaba-inc.com>
 Date: Sat, 19 Sep 2026 15:01:07 +0800
-Subject: [PATCH 10/11] bpf: avoid forced inlining in IPv6 socket LB
+Subject: [PATCH 10/12] bpf: avoid forced inlining in IPv6 socket LB
 
 With IPv4 and IPv6 enabled, cil_sock6_sendmsg can fail to load on
 Linux 5.10 when host-only socket LB is enabled. Failure to load the
