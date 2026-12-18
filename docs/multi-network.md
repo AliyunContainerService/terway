@@ -98,6 +98,8 @@ status:
 
 通过在 Pod 的 annotation 中添加 `k8s.aliyun.com/pod-networks-request` 注解来配置多网卡：
 
+> **安全边界**：Terway 不验证提交者是否有权使用所请求的网络配置，PodNetworking 选择器也不是租户授权机制。如需严格控制，管理员应自行部署准入 webhook，对 Pod 创建和更新请求中的网络注解及资源引用进行鉴权，拦截未授权的配置；同时控制工作负载的 Pod 模板中的声明。详见[安全策略](../SECURITY.md#trust-boundary)。
+
 ```yaml
 apiVersion: v1
 kind: Pod

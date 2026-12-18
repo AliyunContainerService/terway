@@ -5,6 +5,8 @@ Traffic control mainly have two aspect
 - Traffic Shaping
 - Traffic Priority
 
+> To enforce which network settings users may declare, cluster administrators should deploy an admission webhook to authorize network annotations on Pod creation and updates and reject unauthorized configurations. Apply equivalent controls to workload Pod templates. Terway does not validate the submitting tenant's permissions. See the [security policy](../SECURITY.md#trust-boundary).
+
 | Terway Mode                     | Egress Shaping | Ingress Shaping | Egress priority |
 |---------------------------------|----------------|-----------------|-----------------|
 | vpc mode                        | ☑️             | ☑️              | -               |
