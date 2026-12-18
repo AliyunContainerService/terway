@@ -86,6 +86,8 @@ terway-controlplane 需要通过  openAPI 去操作网络资源，请确保授�
 `podNetworking` 是 trunk 模式下引入的自定义资源，用来描述一个网络平面的配置信息。 一个网络平面可以配置独立的 vSwitch、安全组等信息。集群内可以配置多个网络平面信息。
 `podNetworking` 通过标签选择器来匹配 Pod，被匹配的 Pod 将使用 trunking 模式
 
+> **安全边界**：Terway 不验证提交者是否有权使用所请求的网络配置。PodNetworking 选择器用于匹配配置，不是授权机制；控制器读取 Pod 注解中的 PodNetworking 名称时不会重新校验选择器。如需严格控制，管理员应自行部署准入 webhook，对 Pod 创建和更新请求中的网络声明及引用进行鉴权，拦截未授权的配置；同时控制工作负载的 Pod 模板中的声明。详见 [安全策略](../SECURITY.md#trust-boundary)。
+
 配置总览
 
 ```yaml

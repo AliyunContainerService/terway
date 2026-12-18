@@ -43,6 +43,8 @@ We warmly welcome community contributions! Whether it's bug fixes, new features,
 
 ## Security
 
+Terway does not guarantee tenant authorization or isolation based on network declarations on Pods. See the [trust boundary](SECURITY.md#trust-boundary) for shared clusters.
+
 If you discover a security vulnerability in the code, please contact [kubernetes-security@service.aliyun.com](mailto:kubernetes-security@service.aliyun.com). Refer to [SECURITY.md](SECURITY.md) for details.
 
 ## Community

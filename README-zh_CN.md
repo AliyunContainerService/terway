@@ -42,6 +42,8 @@ ACK 提供的版本和开源一致。仅Trunking功能无法在自建集群使�
 
 ## 安全
 
+Terway 不保证 Pod 网络声明的租户授权和隔离。共享集群的信任边界请参见 [安全策略](SECURITY.md#trust-boundary)。
+
 如果您发现了代码中的安全漏洞，请联系[kubernetes-security@service.aliyun.com](mailto:kubernetes-security@service.aliyun.com)。详见 [SECURITY.md](SECURITY.md)
 
 ## 社区

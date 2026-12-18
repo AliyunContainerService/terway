@@ -12,6 +12,8 @@ Terway的结构遵从业界的CNI设计方式，首先是标准的CNI接口，�
 
 通过在Pod上声明`annotation:` `kubernetes.io/ingress-bandwidth`和`kubernetes.io/egress-bandwidth`可以限制Pod的入网和出网带宽。
 
+> 如需严格控制用户可声明的网络配置，管理员应自行部署准入 webhook，对 Pod 创建和更新请求中的网络注解进行鉴权，拦截未授权的配置；同时控制工作负载的 Pod 模板中的声明。Terway 不验证提交者的租户权限。详见[安全策略](../SECURITY.md#trust-boundary)。
+
 ## 架构设计与考虑
 
 ### 设计需要考虑的问题
